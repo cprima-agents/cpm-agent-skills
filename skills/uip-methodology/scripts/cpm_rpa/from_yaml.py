@@ -419,6 +419,39 @@ def _field_of(data_model: dict[str, Any], ref: str) -> dict[str, Any]:
     return {"name": ref, "container": ""}
 
 
+# Which rule wins when several apply (rules.yaml `hit_policy`, the terms of DMN).
+HIT_POLICY = {
+    "first": {"de": "Gelten mehrere Regeln, gilt die erste in der Reihenfolge der Tabelle.",
+              "en": "If several rules apply, the first in the order of the table applies."},
+    "unique": {"de": "Es gilt immer genau eine Regel; Regeln dürfen sich nicht überschneiden.",
+               "en": "Exactly one rule applies; rules must not overlap."},
+    "priority": {"de": "Gelten mehrere Regeln, gilt die mit der höchsten Folge.",
+                 "en": "If several rules apply, the one with the highest conclusion applies."},
+    "any": {"de": "Gelten mehrere Regeln, haben sie dieselbe Folge.",
+            "en": "If several rules apply, they have the same conclusion."},
+    "collect": {"de": "Es gelten alle Regeln, die zutreffen.", "en": "All rules that apply, apply."},
+}
+_YES_NO = {True: {"de": "ja", "en": "yes"}, False: {"de": "nein", "en": "no"}}
+_EMPTY = {True: {"de": "ist leer", "en": "is empty"}, False: {"de": "ist nicht leer", "en": "is not empty"}}
+_ONE_OF = {"de": "ist eins von", "en": "is one of"}
+
+
+def _value_text(value: Any, lang: str) -> str:
+    return _YES_NO[value][lang] if isinstance(value, bool) else str(value)
+
+
+def _condition_text(data_model: dict[str, Any], condition: dict[str, Any], lang: str) -> str:
+    """A condition of `when` in words: the name of the field in the source, and what it must be."""
+    name = _t(_field_of(data_model, condition.get("field", ""))["name"], lang)
+    if "equals" in condition:
+        return f"{name} = {_value_text(condition['equals'], lang)}"
+    if "in" in condition:
+        return f"{name} {_ONE_OF[lang]} " + ", ".join(_value_text(v, lang) for v in condition["in"] or [])
+    if "empty" in condition:
+        return f"{name} {_EMPTY[bool(condition['empty'])][lang]}"
+    return name
+
+
 def _rulesets(
     process: dict[str, Any], rules_file: dict[str, Any] | None, data_model: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -429,25 +462,33 @@ def _rulesets(
     reads (fields of the data model), how its rules match, what happens when none matches, and its rules. A rule says
     when it applies, what follows, and whether the business has decided it. A rule without a measure is open.
     """
-    actions = (rules_file or {}).get("actions") or {}
+    conclusions = (rules_file or {}).get("conclusions") or {}
     steps = process.get("steps") or []
     out = []
     for d in (rules_file or {}).get("rulesets") or []:
         d_open = _is_open_question(d)
         rules = []
         for o in d.get("rules") or []:
-            codes = o.get("actions") or []
-            if "reasons" in o:
-                reasons, remark = o["reasons"], o.get("remark")
+            codes = o.get("then") or []
+            conditions = o.get("when") or []
+            if "reasons" in o or conditions:
+                reasons, remark = o.get("reasons") or [], o.get("remark")
                 result = o.get("result")
-                when = _pair(  # the reasons; a rule without reasons shows its result text instead
-                    lambda lang, reasons=reasons, remark=remark, result=result: (
+                when = _pair(  # the reasons and the conditions; a rule without reasons shows its result text instead
+                    lambda lang, reasons=reasons, remark=remark, result=result, conditions=conditions: (
                         " + ".join(_t(r, lang) for r in reasons) or _t(result, lang)
                     )
                     + (f" ({_t(remark, lang)})" if remark else "")
+                    + (
+                        " — " + "; ".join(_condition_text(data_model, c, lang) for c in conditions)
+                        if conditions
+                        else ""
+                    )
                 )
                 then = _pair(
-                    lambda lang, codes=codes: " + ".join(_t(actions[c]["business_text"], lang) for c in codes)
+                    lambda lang, codes=codes: " + ".join(
+                        _t(conclusions[c]["business_text"], lang) for c in codes if c in conclusions
+                    )
                     or _OPEN[lang]
                 )
                 is_open = not codes or _is_open_question(o)
@@ -461,7 +502,15 @@ def _rulesets(
                 "made_in": [s.get("label") for s in steps if s.get("ruleset") == d["id"] and s.get("type") != "gateway"],
                 "used_at": [s.get("label") for s in steps if s.get("ruleset") == d["id"] and s.get("type") == "gateway"],
                 "reads": [_field_of(data_model, i["field"]) for i in d.get("inputs") or [] if i.get("field")],
-                "match": d.get("match") or "",
+                "match": _pair(
+                    lambda lang, d=d: " ".join(
+                        part
+                        for part in (_t(d.get("match"), lang), HIT_POLICY.get(d.get("hit_policy"), {}).get(lang, ""))
+                        if part
+                    )
+                )
+                if d.get("match") or d.get("hit_policy")
+                else "",
                 "no_match": d.get("no_match") or "",
                 "notes": list(d.get("notes") or []),
                 "rules": rules,
@@ -639,7 +688,7 @@ def _summary(
         (s for s in process.get("steps") or [] if s.get("type") == "start_event" and "as-is" in models_of(s)), None
     )
     results: list[Any] = []
-    for a in ((rules or {}).get("actions") or {}).values():
+    for a in ((rules or {}).get("conclusions") or {}).values():
         if a.get("business_text"):
             results.append(a["business_text"])
     for t in process.get("terminal_states") or []:

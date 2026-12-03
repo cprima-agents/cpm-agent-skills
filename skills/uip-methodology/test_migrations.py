@@ -62,7 +62,7 @@ steps:
 
 
 def test_current_versions_are_known():
-    assert migrations.current("rules") == "0.2"
+    assert migrations.current("rules") == "0.3"
     assert migrations.current("process") == "0.2"
     assert migrations.current("systems") == "0.1"
     assert migrations.current("nonsense") is None
@@ -79,11 +79,11 @@ def test_kind_of_name_knows_the_old_name():
 def test_decisions_become_rules():
     data = load(DECISIONS_0_1)
     kind, data, notes = migrations.migrate("decisions", data)
-    assert kind == "rules" and data["version"] == "0.2"
+    assert kind == "rules" and data["version"] == "0.3"  # 0.1 -> 0.2 -> 0.3, chained
     assert "decisions" not in data and "rulesets" in data
     ruleset = data["rulesets"][0]
     assert "outcomes" not in ruleset and ruleset["rules"][0]["id"] == "DEC-001"  # the ids are data and stay
-    assert len(notes) == 1
+    assert len(notes) == 2
 
 
 def test_the_order_of_the_keys_and_the_comments_stay():
@@ -91,7 +91,7 @@ def test_the_order_of_the_keys_and_the_comments_stay():
     _kind, data, _notes = migrations.migrate("decisions", data)
     text = dump(data)
     assert "# a comment that stays" in text
-    assert list(data) == ["version", "actions", "rulesets"]
+    assert list(data) == ["version", "conclusions", "rulesets"]
     assert list(data["rulesets"][0]) == ["id", "question", "inputs", "rules"]
 
 
@@ -112,8 +112,8 @@ def test_a_current_file_is_left_alone_and_a_second_run_changes_nothing():
 def test_the_text_is_rewritten_and_the_formatting_stays():
     text = DECISIONS_0_1.replace('{ de: "Frage", en: "Question" }', '{ de: "Frage", en: "Question" }  # kept')
     kind, new_text, notes = migrations.migrate_text("decisions", text)
-    assert kind == "rules" and len(notes) == 1
-    assert 'version: "0.2"' in new_text and "rulesets:" in new_text and "outcomes:" not in new_text
+    assert kind == "rules" and len(notes) == 2
+    assert 'version: "0.3"' in new_text and "rulesets:" in new_text and "outcomes:" not in new_text
     assert '{ de: "Frage", en: "Question" }  # kept' in new_text  # not a character of the formatting changed
     assert new_text.count("\n") == text.count("\n")
 
@@ -133,3 +133,60 @@ def test_an_unknown_version_fails_clearly():
 def test_an_unknown_kind_fails_clearly():
     with pytest.raises(migrations.MigrationError, match="nonsense"):
         migrations.migrate("nonsense", load('version: "0.1"\n'))
+
+
+RULES_0_2 = """version: "0.2"
+
+# The measures the business names, by code. A rule lists the codes it triggers in `actions`.
+actions:
+  FZA:
+    business_text: { de: "FZA", en: "FZA" }  # kept
+  D14:
+    business_text: { de: "D14", en: "D14" }
+
+rulesets:
+  - id: MEASURES
+    question: { de: "Frage", en: "Question" }
+    inputs: []
+    rules:
+      - id: R-001
+        reasons: [{ de: "a", en: "a" }]
+        actions: [D14, FZA]
+        result: { de: "r", en: "r" }
+        action: { de: "a", en: "a" }
+        observation: { de: "o", en: "o" }
+      - id: R-ELSE
+        actions: []
+        result: { de: "r", en: "r" }
+        action: { de: "a", en: "a" }
+        observation: { de: "o", en: "o" }
+"""
+
+
+def test_rules_0_2_become_a_decision_table():
+    kind, data, notes = migrations.migrate("rules", load(RULES_0_2))
+    assert kind == "rules" and data["version"] == "0.3" and len(notes) == 1
+    assert "actions" not in data and list(data["conclusions"]) == ["FZA", "D14"]  # the codes are data and stay
+    first, other = data["rulesets"][0]["rules"]
+    assert first["then"] == ["D14", "FZA"] and "actions" not in first
+    assert list(first)[:3] == ["id", "reasons", "then"]  # the key keeps its place
+    assert other["then"] == []
+
+
+def test_a_migration_adds_nothing_a_person_must_decide():
+    _kind, data, _notes = migrations.migrate("rules", load(RULES_0_2))
+    ruleset = data["rulesets"][0]
+    assert "hit_policy" not in ruleset
+    assert all("when" not in r for r in ruleset["rules"])
+    assert all("steps" not in c for c in data["conclusions"].values())
+
+
+def test_the_text_of_rules_0_2_is_rewritten_and_a_second_run_changes_nothing():
+    kind, new_text, notes = migrations.migrate_text("rules", RULES_0_2)
+    assert kind == "rules" and len(notes) == 1
+    assert 'version: "0.3"' in new_text and "\nconclusions:\n" in new_text and "        then: [D14, FZA]" in new_text
+    assert "\nactions:" not in new_text and "  actions:" not in new_text
+    assert 'business_text: { de: "FZA", en: "FZA" }  # kept' in new_text
+    assert "it triggers in `actions`." in new_text  # a comment is text: it is not rewritten
+    again_kind, again_text, again_notes = migrations.migrate_text(kind, new_text)
+    assert again_notes == [] and again_text == new_text

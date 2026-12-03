@@ -1,4 +1,4 @@
-version: "0.2"                 # the data model of this kind: see references/data-model-versions.yaml
+version: "0.3"                 # the data model of this kind: see references/data-model-versions.yaml
 
 # Text = text a person reads. Always a pair, both keys required:
 #   { de: string, en: string }
@@ -11,12 +11,16 @@ version: "0.2"                 # the data model of this kind: see references/dat
 # Tags = a list of kebab-case words on an item. Optional. Reserved tag: open-question.
 # (Definitions of status and tags: see process.template.yml.)
 #
-# The file holds the business rules of the process. A rule set answers one question; its rows are the rules.
+# The file holds the business rules of the process. A rule set answers one question; it is a decision table: its rows
+# are the rules, each with conditions (`reasons`, `remark`, `when`) and a conclusion (`then`).
 
-# The measures the business names, by code. A rule lists the codes it triggers in `actions`.
-actions:
-  CODE:                         # e.g. FZA, D14
-    business_text: Text         # the business's own words for the measure
+# What a rule can conclude, by code. A rule lists the codes it concludes in `then`.
+conclusions:
+  CODE:                         # e.g. FZA, D14, handover
+    business_text: Text         # the business's own words for the conclusion
+    steps:                      # optional; the process steps that carry the conclusion out (step ids of process.yaml)
+      execute: [string]         #   steps of the execute stage, in this order
+      complete: string          #   the one step of the complete stage
 
 rulesets:
   - id: string                 # required; the rule set's own id (SCREAMING_SNAKE), not a step id. A rule set is a thing
@@ -32,6 +36,10 @@ rulesets:
           - string
     match: Text                 # optional; how the rules apply (for example: the reasons must match exactly)
     no_match: Text              # optional; what happens when no rule applies
+    hit_policy: string          # optional; which rule wins when several apply (the terms of DMN, the decision table
+                                #   standard): first (the first in the order of the file) | unique (rules must not
+                                #   overlap) | priority (the highest conclusion) | any (overlapping rules conclude the
+                                #   same) | collect (all that apply)
     system: string              # required; system performing the evaluation; "none (field value check)" if local only
     sap_transaction: string     # optional; single SAP T-Code used (SAP rule sets only)
     sap_transactions:           # optional; list form when multiple T-Codes may be used
@@ -51,7 +59,12 @@ rulesets:
         reasons:                # optional; the exact set of reasons found in the data that selects this rule
           - Text                #   the business's wording, with its translation
         remark: Text            # optional; the remark the business attaches to the rule
-        actions: [string]       # optional; codes from the top-level `actions`; [] = no action decided
+        when:                   # optional; conditions on facts, beside the reasons; all must hold
+          - field: string       #   ENTITY.Field of data-model.yaml; checked by the linter
+            equals: any         #   exactly one of: equals (a value), in (a list of values),
+            in: [any]           #   empty (true: the field has no value; false: it has one)
+            empty: bool
+        then: [string]          # optional; codes from the top-level `conclusions`; [] = nothing decided
         note: Text              # optional; explanation of the rule
         result: Text           # required; human-readable branch label (may be German; e.g. "Ja", "Nein (Beendigung)")
         action: Text            # required; what the bot does on this branch (one sentence)

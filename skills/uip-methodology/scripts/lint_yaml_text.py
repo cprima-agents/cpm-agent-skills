@@ -65,7 +65,7 @@ TEXT_PATHS: dict[str, list[str]] = {
         "rulesets.*.match",
         "rulesets.*.no_match",
         "rulesets.*.notes.*",
-        "actions.*.business_text",
+        "conclusions.*.business_text",
         "rulesets.*.rules.*.reasons.*",
         "rulesets.*.rules.*.remark",
         "rulesets.*.rules.*.result",
@@ -174,7 +174,7 @@ def walk(node, parts: list[str], where: str):
         if isinstance(node, list):
             for i, item in enumerate(node):
                 yield from walk(item, rest, f"{where}[{i}]")
-        elif isinstance(node, dict):  # every value of a mapping, e.g. the measures under `actions`
+        elif isinstance(node, dict):  # every value of a mapping, e.g. the codes under `conclusions`
             for key, item in node.items():
                 yield from walk(item, rest, f"{where}.{key}")
     elif isinstance(node, dict) and head in node:
@@ -240,6 +240,48 @@ def check_entities(data: dict) -> list[str]:
                 errors.append(f"entity {eid}: relationship to '{r.get('target_entity')}', which is not an entity id")
             if not _one_of(r.get("cardinality"), cardinalities):
                 errors.append(f"entity {eid}: cardinality '{r.get('cardinality')}' is not one of {', '.join(cardinalities)}")
+    return errors
+
+
+HIT_POLICIES = ("first", "unique", "priority", "any", "collect")
+CONDITION_OPS = ("equals", "in", "empty")
+
+
+def check_rules(data: dict) -> list[str]:
+    """A rules file on its own: hit policy, conditions, and that a rule concludes only known codes."""
+    errors: list[str] = []
+    codes = set((data.get("conclusions") or {}).keys())
+    for code, c in (data.get("conclusions") or {}).items():
+        steps = (c or {}).get("steps")
+        if steps is None:
+            continue
+        if not isinstance(steps, dict) or set(steps) - {"execute", "complete"}:
+            errors.append(f"conclusions.{code}.steps: only `execute` (a list) and `complete` (one step id) are allowed")
+            continue
+        if "execute" in steps and not isinstance(steps["execute"], list):
+            errors.append(f"conclusions.{code}.steps.execute: must be a list of step ids")
+        if "complete" in steps and not isinstance(steps["complete"], str):
+            errors.append(f"conclusions.{code}.steps.complete: must be one step id")
+    for d in data.get("rulesets") or []:
+        did = d.get("id")
+        if "hit_policy" in d and d["hit_policy"] not in HIT_POLICIES:
+            errors.append(f"rulesets {did}.hit_policy: '{d['hit_policy']}' is not one of {', '.join(HIT_POLICIES)}")
+        for r in d.get("rules") or []:
+            rid = r.get("id") or r.get("result")
+            for code in r.get("then") or []:
+                if code not in codes:
+                    errors.append(f"rulesets {did} rule {rid}: then '{code}' is not a code of `conclusions`")
+            for i, c in enumerate(r.get("when") or []):
+                if not isinstance(c, dict) or not isinstance(c.get("field"), str) or "." not in c["field"]:
+                    errors.append(f"rulesets {did} rule {rid}: when[{i}]: needs `field: ENTITY.Field`")
+                    continue
+                ops = [k for k in CONDITION_OPS if k in c]
+                if len(ops) != 1 or set(c) - {"field", *CONDITION_OPS}:
+                    errors.append(f"rulesets {did} rule {rid}: when[{i}]: needs exactly one of {', '.join(CONDITION_OPS)}")
+                elif ops[0] == "in" and not isinstance(c["in"], list):
+                    errors.append(f"rulesets {did} rule {rid}: when[{i}].in: must be a list")
+                elif ops[0] == "empty" and not isinstance(c["empty"], bool):
+                    errors.append(f"rulesets {did} rule {rid}: when[{i}].empty: must be true or false")
     return errors
 
 
@@ -333,6 +375,8 @@ def check(path: Path) -> list[str]:
                 errors.append(f"{path}: reporting_requirements[{i}].no: the number is the position in the list, do not state it")
     if kind == "data-model":
         errors.extend(f"{path}: {line}" for line in check_entities(data))
+    if kind == "rules":
+        errors.extend(f"{path}: {line}" for line in check_rules(data))
     if kind == "process":
         daily = (data.get("volume") or {}).get("daily")
         if daily is not None:
@@ -376,8 +420,9 @@ def check_system_refs(paths: list[Path]) -> list[str]:
 def check_rule_refs(paths: list[Path]) -> list[str]:
     """The links of the rule sets, checked when the files they point at are linted together.
 
-    A step's `ruleset` must be a rule set id of the rules file. An input `field` of a rule set must be
-    `ENTITY.Field` of the data-model file. A rule set that no step points at is reported, too.
+    A step's `ruleset` must be a rule set id of the rules file. An input `field` of a rule set, and the `field` of a
+    condition in `when`, must be `ENTITY.Field` of the data-model file. The `steps` of a conclusion must be step ids
+    of the process file. A rule set that no step points at is reported, too.
     """
     loaded = {p: (kind_of(p), yaml.safe_load(p.read_text(encoding="utf-8-sig"))) for p in paths if kind_of(p)}
     by_kind = {kind: (path, data) for path, (kind, data) in loaded.items()}
@@ -396,6 +441,14 @@ def check_rule_refs(paths: list[Path]) -> list[str]:
                 errors.append(f"{p_path}: steps {s.get('id')}: ruleset '{ref}' is not a rule set id in the rules file")
         for missing in sorted(i for i in ids - used if i):
             errors.append(f"{r_path}: rulesets {missing}: no step of the process file points at it with `ruleset`")
+        step_ids = {s.get("id") for s in p_data.get("steps") or []}
+        for code, c in (r_data.get("conclusions") or {}).items():
+            steps = (c or {}).get("steps") or {}
+            if not isinstance(steps, dict):
+                continue
+            for sid in [*(steps.get("execute") or []), *([steps["complete"]] if steps.get("complete") else [])]:
+                if sid not in step_ids:
+                    errors.append(f"{r_path}: conclusions {code}: step '{sid}' is not a step id of the process file")
     if "rules" in by_kind and "data-model" in by_kind:
         r_path, r_data = by_kind["rules"]
         _m_path, m_data = by_kind["data-model"]
@@ -408,6 +461,13 @@ def check_rule_refs(paths: list[Path]) -> list[str]:
                     errors.append(
                         f"{r_path}: rulesets {d.get('id')}: input '{i.get('field')}' is not ENTITY.Field of the data-model file"
                     )
+            for r in d.get("rules") or []:
+                for c in r.get("when") or []:
+                    if isinstance(c, dict) and c.get("field") not in fields:
+                        errors.append(
+                            f"{r_path}: rulesets {d.get('id')} rule {r.get('id')}: condition field '{c.get('field')}' "
+                            "is not ENTITY.Field of the data-model file"
+                        )
     return errors
 
 

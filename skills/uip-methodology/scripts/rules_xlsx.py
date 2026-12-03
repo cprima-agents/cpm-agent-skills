@@ -8,9 +8,10 @@ Sheets:
   Lesehilfe / Guide   how to read and fill in the file
   Regelwerke          one row per rule set: the question, where it is applied, the data, how the rules match, what
                       happens when no rule matches; to confirm or correct
-  Regeln              one row per rule: the reasons and the remark that select it, what happens, the status; to confirm
+  Regeln              one row per rule (a decision table): the reasons, the remark and the conditions that select it,
+                      what follows, the status; to confirm
 
-Technical codes (action codes, exception ids, audit texts) are left out: the business does not need them.
+Technical codes (conclusion codes, step ids, exception ids, audit texts) are left out: the business does not need them.
 
 Usage:
     uv run --project <skill> <skill>/scripts/rules_xlsx.py --rules docs/solution-design/rules.yaml \\
@@ -34,7 +35,7 @@ from ruamel.yaml import YAML
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import migrations  # noqa: E402
-from cpm_rpa.from_yaml import _field_of, _is_open_question  # noqa: E402
+from cpm_rpa.from_yaml import HIT_POLICY, _condition_text, _field_of, _is_open_question  # noqa: E402
 
 HEADER_FILL = PatternFill("solid", fgColor="FFCC00")
 ANSWER_FILL = PatternFill("solid", fgColor="FFF9DB")
@@ -56,7 +57,7 @@ W = {
             "Diese Datei hält fest, wonach der Roboter einen Fall bearbeitet. Bitte prüfen Sie jede Zeile.",
             "",
             "Blatt „Regelwerke“: Welche Regelwerke der Roboter anwendet, wo im Ablauf, mit welchen Daten, und was geschieht, wenn keine Regel passt.",
-            "Blatt „Regeln“: Jede Zeile ist eine Regel. Sie gilt, wenn die Korrekturgründe und die Bemerkung eines Falls genau zu der Zeile passen.",
+            "Blatt „Regeln“: Jede Zeile ist eine Regel. Sie gilt, wenn die Korrekturgründe und die Bemerkung eines Falls genau zu der Zeile passen und ihre Bedingungen zutreffen. Welche Regel gilt, wenn mehrere passen, steht im Blatt „Regelwerke“.",
             "",
             "Status: „Entschieden“ heißt, die Regel ist abgestimmt. „Offen“ heißt, es ist noch keine Maßnahme festgelegt. Bitte entscheiden Sie.",
             "",
@@ -65,7 +66,7 @@ W = {
         ],
         "d_head": ["Regelwerk", "Frage", "Wo im Ablauf", "Welche Daten", "So gelten die Regeln", "Wenn keine Regel gilt",
                    "Mögliche Ergebnisse", "Status", "Antwort", "Richtig wäre", "Kommentar"],
-        "r_head": ["Regel", "Korrekturgründe", "Bemerkung", "Was geschieht", "Status", "Antwort", "Richtig wäre", "Kommentar"],
+        "r_head": ["Regel", "Korrekturgründe", "Bemerkung", "Bedingungen", "Was geschieht", "Status", "Antwort", "Richtig wäre", "Kommentar"],
     },
     "en": {
         "guide": "Guide",
@@ -79,7 +80,7 @@ W = {
             "This file records how the robot handles a case. Please check every row.",
             "",
             "Sheet “Rule sets”: which rule sets the robot applies, where in the flow, with which data, and what happens when no rule matches.",
-            "Sheet “Rules”: every row is a rule. It applies when the correction reasons and the remark of a case match the row exactly.",
+            "Sheet “Rules”: every row is a rule. It applies when the correction reasons and the remark of a case match the row exactly and its conditions hold. Which rule applies when several match is stated in the sheet “Rule sets”.",
             "",
             "Status: “Decided” means the rule is agreed. “Open” means no measure is set yet. Please decide.",
             "",
@@ -88,7 +89,7 @@ W = {
         ],
         "d_head": ["Rule set", "Question", "Where in the flow", "Which data", "How the rules match", "If no rule matches",
                    "Possible results", "Status", "Answer", "It should be", "Comment"],
-        "r_head": ["Rule", "Correction reasons", "Remark", "What happens", "Status", "Answer", "It should be", "Comment"],
+        "r_head": ["Rule", "Correction reasons", "Remark", "Conditions", "What happens", "Status", "Answer", "It should be", "Comment"],
     },
 }
 
@@ -115,7 +116,7 @@ def main() -> None:
     rules_file, process, model = load(args.rules), load(args.process), load(args.data_model)
     if str(rules_file.get("version")) != migrations.current("rules"):
         sys.exit(f"ERROR: {args.rules}: version {rules_file.get('version')}, current {migrations.current('rules')}: run `cli.py migrate`.")
-    actions = rules_file.get("actions") or {}
+    conclusions = rules_file.get("conclusions") or {}
     steps = process.get("steps") or []
 
     ruleset_rows: list[list[Any]] = []
@@ -124,16 +125,18 @@ def main() -> None:
         d_open = _is_open_question(d)
         plain = []  # rules without reasons, for example yes and no: shown as possible results of the rule set
         for o in d.get("rules") or []:
-            codes = o.get("actions") or []
+            codes = o.get("then") or []
             if "reasons" in o or o.get("id"):  # a rule: it has reasons, or an id of its own (R-ELSE: no rule matches)
                 is_open = (not codes and not o.get("scope_reason") and "reasons" in o) or _is_open_question(o)
-                measure = " + ".join(t(actions[c]["business_text"]) for c in codes if c in actions)
+                measure = " + ".join(t(conclusions[c]["business_text"]) for c in codes if c in conclusions)
+                conditions = "\n".join(_condition_text(model, c, lang) for c in o.get("when") or [])
                 reasons = "\n".join(t(r) for r in o.get("reasons") or []) or t(o.get("result"))
                 rule_rows.append(
                     [
                         o.get("id", ""),
                         reasons,
                         t(o.get("remark")),
+                        conditions,
                         measure or (t(o.get("action")) if o.get("terminal") else w["undecided"]),
                         w["open"] if is_open else w["decided"],
                     ]
@@ -152,7 +155,7 @@ def main() -> None:
                 t(d.get("question")),
                 where,
                 "\n".join(f"{t(r['name'])}" + (f" ({t(r['container'])})" if r["container"] else "") for r in reads),
-                t(d.get("match")),
+                " ".join(part for part in (t(d.get("match")), t(HIT_POLICY.get(d.get("hit_policy")))) if part),
                 t(d.get("no_match")),
                 "\n".join(plain),
                 w["open"] if d_open else w["decided"],
@@ -193,7 +196,7 @@ def main() -> None:
         ws.auto_filter.ref = ws.dimensions
 
     table(w["rulesets"], w["d_head"], ruleset_rows, [14, 34, 36, 40, 50, 50, 40, 22, 16, 36, 36], 7, 8)
-    table(w["rules"], w["r_head"], rule_rows, [10, 46, 34, 40, 22, 16, 36, 36], 4, 5)
+    table(w["rules"], w["r_head"], rule_rows, [10, 46, 34, 40, 40, 22, 16, 36, 36], 5, 6)
 
     folder = args.rules.with_suffix("")  # a folder named like the yaml (rules/) holds the output, when it exists
     out = args.output or (folder if folder.is_dir() else args.rules.parent) / "rules.generated.xlsx"

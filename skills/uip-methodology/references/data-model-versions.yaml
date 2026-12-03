@@ -20,7 +20,7 @@ kinds:
         note: the pointer of a step to its rule set is `ruleset` (was `decision`)
 
   rules:
-    current: "0.2"
+    current: "0.3"
     renamed_from: decisions
     history:
       - version: "0.2"
@@ -28,6 +28,13 @@ kinds:
           the kind is renamed from decisions to rules. A decision is a rule set (`rulesets`, was `decisions`) and
           its rows are rules (`rules`, was `outcomes`). The business knows these as rules, and the word decision is
           kept for the architecture decisions.
+      - version: "0.3"
+        note: >
+          a rule set is a decision table. The codes a rule concludes are `conclusions` (was `actions`, a word the
+          user interface of the systems already uses), and a rule names them in `then` (was `actions`). New, and
+          optional: `hit_policy` of a rule set (which rule wins when several apply), `when` of a rule (conditions
+          on facts of the data model, beside the reasons) and `steps` of a conclusion (the process steps that
+          carry it out).
 
   systems:
     current: "0.1"
