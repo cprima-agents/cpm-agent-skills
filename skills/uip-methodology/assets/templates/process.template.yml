@@ -53,6 +53,7 @@ diagrams:
     detail: string            # required; high-level (top-level steps only) | detailed (top level and sub-steps)
     expand: [string]          # optional; ids of tasks with sub-steps that this diagram shows opened inline, in their lane,
                               #   as BPMN draws an expanded sub-process, instead of as one box (high-level) or a container
+    annotations: boolean      # optional; true = draw the `annotation` of a task as a BPMN text annotation (default false)
     # Steps with a `lane` are drawn in a BPMN pool with one swimlane per lane. A sub-step takes the lane of its activity.
 
 # ─────────────────────────────────────────────
@@ -90,6 +91,10 @@ steps:
     status: Status            # optional; see Status above
     tags: [string]            # optional; see Tags above
     label: Text              # required; human-readable step name (may be German)
+    label_to_be: Text         # optional; the label in the to-be diagrams, when a step of both models is named
+                              #   differently there (the as-is label keeps the business's wording)
+    annotation: Text          # optional; a task's short note beside it (BPMN text annotation), e.g. the menu path;
+                              #   drawn only by diagrams with `annotations: true`. The full detail stays in `notes`.
     system: string            # optional; ref to systems[].id used in this step
     sap_transaction: string   # optional; SAP T-Code executed in this step (SAP steps only)
     notes:                    # optional; design annotations, open points, constraints
@@ -145,6 +150,7 @@ edges:
     to: string                # required; step id
     models: [string]          # optional; as-is | to-be. Missing = both. Both ends must belong to these models.
     condition: Text          # required on a branch of an exclusive or inclusive split; otherwise omit
+    condition_to_be: Text    # optional; the condition in the to-be diagrams, when an edge of both models reads differently there
     exception: string         # optional; ref to exceptions[].id raised on this branch
     status: Status            # optional
     tags: [string]            # optional; `loop` marks a backward edge

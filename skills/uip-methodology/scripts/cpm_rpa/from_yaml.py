@@ -207,7 +207,7 @@ def _pipeline(process: dict[str, Any], systems: dict[str, Any], data_model: dict
                 "name": container.get("label") or stage["label"],  # the label of the stage container, in both languages
                 "purpose": stage.get("purpose") or "",
                 "steps": [
-                    {"number": nums.get(s["id"], ""), "label": s.get("label")}
+                    {"number": nums.get(s["id"], ""), "label": s.get("label_to_be") or s.get("label")}
                     for s in everything
                     if s.get("parent") == container["id"] and s.get("role") != "join"
                 ],

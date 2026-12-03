@@ -47,6 +47,7 @@ class Node:
     lane: str | None = None  # top-level nodes only
     origin: str = "both"  # both | as-is | to-be; only a comparison diagram tells them apart
     band: str | None = None  # the expanded step it came from, when the diagram draws those as bands
+    annotation: str | None = None  # a task's text annotation, when the diagram draws them
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,11 @@ def build_diagram(process: dict[str, Any], diagram: dict[str, Any], lang: str) -
     nodes = []
     order = {sid: i for i, sid in enumerate(reading_order(process, models[0]))} if len(models) == 1 else {}
 
+    to_be = models == ["to-be"]  # a to-be diagram takes `label_to_be` and `condition_to_be` where they are given
+
+    def label_of(step: dict[str, Any]) -> str:
+        return str(resolve_text((to_be and step.get("label_to_be")) or step.get("label"), lang) or step["id"])
+
     def activities(step_id: str) -> str:
         """The next-level activities of a step, comma-separated, in reading order (its tasks, no gateways)."""
         kids = [
@@ -102,10 +108,11 @@ def build_diagram(process: dict[str, Any], diagram: dict[str, Any], lang: str) -
             if parent_of(k, models[0]) == step_id and models[0] in models_of(k) and k.get("type") == "task"
         ]
         kids.sort(key=lambda k: order.get(k["id"], 0))
-        return "; ".join(str(resolve_text(k.get("label"), lang) or k["id"]) for k in kids)
+        return "; ".join(label_of(k) for k in kids)
 
     for s in view["steps"]:
-        text = str(resolve_text(s.get("label"), lang) or s["id"])
+        # a joining gateway has no name (diagram grammar): the shape says it all
+        text = "" if s.get("type") == "gateway" and s.get("role") == "join" else label_of(s)
         if diagram.get("list_children") and diagram.get("detail") == "high-level" and order:
             listing = activities(s["id"])  # a box that hides its steps names them: title, then the list
             if listing:
@@ -113,7 +120,7 @@ def build_diagram(process: dict[str, Any], diagram: dict[str, Any], lang: str) -
         own = models_of(s)
         band = s.get("band") if with_bands else None
         if band and band not in [b for b, _ in bands]:
-            title = str(resolve_text(named[band].get("label"), lang) or band)
+            title = label_of(named[band])
             bands.append((band, f"{numbers[band]} {title}" if band in numbers else title))
         nodes.append(
             Node(
@@ -125,13 +132,18 @@ def build_diagram(process: dict[str, Any], diagram: dict[str, Any], lang: str) -
                 lane=s.get("lane") if s.get("parent") is None else None,
                 origin=("both" if len(own) > 1 else own[0]) if comparison else "both",
                 band=band,
+                annotation=(
+                    str(resolve_text(s.get("annotation"), lang) or "") or None
+                    if diagram.get("annotations") and s.get("type", "task") == "task"
+                    else None
+                ),
             )
         )
     edges = [
         Edge(
             e["from"],
             e["to"],
-            str(resolve_text(e.get("condition"), lang) or ""),
+            str(resolve_text((to_be and e.get("condition_to_be")) or e.get("condition"), lang) or ""),
             loop="loop" in (e.get("tags") or []),
         )
         for e in view["edges"]
@@ -182,12 +194,16 @@ def to_mermaid(d: Diagram) -> str:
                 emit(n.id, kids[n.id], depth + 1)
                 lines.append(f"{pad}end")
             elif n.kind == "gateway":
-                lines.append(f'{pad}{n.id}{{"{text}"}}')
+                lines.append(f'{pad}{n.id}{{"{text or " "}"}}')
             elif n.kind in ("start", "end", "event"):
                 lines.append(f'{pad}{n.id}(["{text}"])')
             else:
                 lines.append(f'{pad}{n.id}["{_html(text)}"]')
+                if n.annotation:  # Mermaid has no text annotation: a note node joined by a dotted line
+                    lines.append(f'{pad}{n.id}_note["{_q(n.annotation)}"]:::annotation')
+                    notes.append(n.id)
 
+    notes: list[str] = []
     if d.lanes:  # Mermaid has no swimlanes; every lane becomes a group
         for lane_id, label in d.lanes:
             lines.extend([f'  subgraph {lane_id}["{_q(label)}"]', "    direction LR"])
@@ -198,6 +214,10 @@ def to_mermaid(d: Diagram) -> str:
     for e in d.edges:
         arrow = "-.->" if e.loop else "-->"
         lines.append(f'  {e.src} {arrow}|"{_q(e.label)}"| {e.dst}' if e.label else f"  {e.src} {arrow} {e.dst}")
+    for nid in notes:
+        lines.append(f"  {nid} -.- {nid}_note")
+    if notes:
+        lines.append("  classDef annotation fill:#ffffff,stroke:#999999,stroke-dasharray:3 3,color:#333333,text-align:left")
     if d.comparison:
         for origin, (cls, style) in _MERMAID_CLASS.items():
             lines.append(f"  classDef {cls} {style}")
@@ -228,10 +248,23 @@ class Layout:
     band_spans: dict[str, tuple[int, int]] = field(default_factory=dict)  # band id -> x and width inside the pool
 
 
+ANN_W, ANN_GAP, ANN_CHARS = 180, 30, 26  # a text annotation: its width, its distance from the task, characters per line
+
+
+def _annotation_size(n: Node) -> tuple[int, int]:
+    lines = sum(max(1, -(-len(part) // ANN_CHARS)) for part in (n.annotation or "").split("\n"))
+    return ANN_W, max(40, 16 * lines + 12)
+
+
 def _base(n: Node) -> tuple[int, int]:
     if n.kind == "task" and "\n" in n.label:  # a box with a list below its title: wide, and tall enough for the lines
         listing = n.label.partition("\n")[2]
         return 380, 34 + 18 * (-(-len(listing) // 52))
+    if n.kind == "task" and n.annotation:
+        # the task with its annotation on the right; the same room is kept free on the left, so the task stays in the
+        # middle of its place and the flow through it stays straight
+        aw, ah = _annotation_size(n)
+        return TASK[0] + 2 * (ANN_GAP + aw), max(TASK[1], ah)
     return {"gateway": GATEWAY, "task": TASK}.get(n.kind, EVENT_BOX)
 
 
@@ -359,6 +392,8 @@ _STYLE_EVENT = "shape=mxgraph.bpmn.event;html=1;perimeter=ellipsePerimeter;outli
 _STYLE_LABEL = "text;html=1;align=center;verticalAlign=top;whiteSpace=wrap;rounded=0;labelBackgroundColor=#ffffff;"
 _STYLE_EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;"
 _STYLE_TITLE = "text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=16;fontStyle=1;"
+_STYLE_ANNOTATION = "shape=mxgraph.flowchart.annotation_1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=8;fillColor=none;strokeColor=#666666;fontColor=#333333;fontSize=11;"
+_STYLE_ASSOCIATION = "endArrow=none;html=1;dashed=1;dashPattern=1 3;strokeColor=#666666;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;"
 _STYLE_BAND = "rounded=0;whiteSpace=wrap;html=1;fillColor=none;dashed=1;dashPattern=8 4;strokeColor=#666666;verticalAlign=top;fontStyle=1;pointerEvents=0;"
 _EVENT_LOOK = {"start": ("standard", "general"), "end": ("end", "terminate2"), "event": ("catching", "general")}
 _FILL = {"as-is": "fillColor=#f8cecc;strokeColor=#b85450;", "to-be": "fillColor=#d5e8d4;strokeColor=#82b366;"}
@@ -458,7 +493,9 @@ def to_drawio(d: Diagram) -> str:
                 emit(n.id)
             elif n.kind == "gateway":
                 _cell(root, n.id, "", _STYLE_GATEWAY.format(kind=n.gateway or "exclusive") + fill, owner, (x, y, w, h))
-                if flow:
+                if not n.label:
+                    pass
+                elif flow:
                     _cell(root, f"{n.id}-label", n.label, _STYLE_LABEL + "align=left;verticalAlign=middle;", owner, (x + w + 6, y + h // 2 - 17, 140, 34))
                 elif n.id in low:
                     _cell(root, f"{n.id}-label", n.label, _STYLE_LABEL + "verticalAlign=bottom;", owner, (x + w // 2 - 70, y - 36, 140, 34))
@@ -471,10 +508,23 @@ def to_drawio(d: Diagram) -> str:
                     _cell(root, f"{n.id}-label", n.label, _STYLE_LABEL + "align=left;verticalAlign=middle;", owner, (x + (w + EVENT[0]) // 2 + 6, y + EVENT[1] // 2 - 17, 150, 34))
                 else:
                     _cell(root, f"{n.id}-label", n.label, _STYLE_LABEL, owner, (x, y + EVENT[1] + 2, w, 34))
+            elif n.annotation:  # the task in the middle of its place, the annotation on its right (see _base)
+                aw, ah = _annotation_size(n)
+                tx, ty = x + (w - TASK[0]) // 2, y + (h - TASK[1]) // 2
+                _cell(root, n.id, _html(n.label), _STYLE_TASK + fill, owner, (tx, ty, *TASK))
+                _cell(root, f"{n.id}-annotation", n.annotation, _STYLE_ANNOTATION, owner, (tx + TASK[0] + ANN_GAP, y + (h - ah) // 2, aw, ah))
+                associations.append((n.id, owner))
             else:
                 _cell(root, n.id, _html(n.label), _STYLE_TASK + fill, owner, (x, y, w, h))
 
+    associations: list[tuple[str, str]] = []
     emit(None)
+    for nid, owner in associations:  # BPMN association: a dotted line without an arrow
+        c = ET.SubElement(
+            root, "mxCell", id=f"association-{nid}", value="", style=_STYLE_ASSOCIATION, edge="1",
+            parent=owner, source=nid, target=f"{nid}-annotation",
+        )
+        ET.SubElement(c, "mxGeometry", relative="1").set("as", "geometry")
     owner_of = {n.id: n.parent or "1" for n in d.nodes}
     for e in d.edges:
         style = _STYLE_EDGE + ("dashed=1;" if e.loop else "") + ports[(e.src, e.dst)]

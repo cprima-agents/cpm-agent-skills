@@ -303,6 +303,8 @@ def diagram_view(g, diagram):
                         if cur is e:  # a direct edge keeps its condition and its tags (for example `loop`)
                             if e.get("condition"):
                                 new["condition"] = e["condition"]
+                            if e.get("condition_to_be"):
+                                new["condition_to_be"] = e["condition_to_be"]
                             if e.get("tags"):
                                 new["tags"] = list(e["tags"])
                         edges.append(new)
