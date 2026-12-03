@@ -115,6 +115,7 @@ TEXT_PATHS: dict[str, list[str]] = {
         "entities.*.fields.*.scope_reason",
         "entities.*.fields.*.scope_impact",
         "entities.*.fields.*.scope_path",
+        "lists.*.description",
     ],
 }
 
@@ -235,11 +236,45 @@ def check_entities(data: dict) -> list[str]:
                 errors.append(f"entity {eid}.{fname}: item_type '{f['item_type']}' is neither an entity name nor a field type")
             if f.get("stage") and f["stage"] not in STAGES:
                 errors.append(f"entity {eid}.{fname}: stage '{f['stage']}' is not one of {', '.join(STAGES)}")
+            systems = f.get("systems")
+            if not isinstance(systems, dict):
+                errors.append(f"entity {eid}.{fname}: systems missing (system id -> text; {{}} for a field the robot computes)")
+            else:
+                for sid, where in systems.items():
+                    if not isinstance(sid, str) or not SYSTEM_ID.match(sid):
+                        errors.append(f"entity {eid}.{fname}: systems: '{sid}' is not a system id (UPPER_SNAKE_CASE)")
+                    if not isinstance(where, str):
+                        errors.append(f"entity {eid}.{fname}: systems.{sid}: must be plain text (\"\" = not known yet)")
+            if f.get("list") is not None and f["list"] not in (data.get("lists") or {}):
+                errors.append(f"entity {eid}.{fname}: list '{f['list']}' is not a list in `lists`")
         for r in e.get("relationships") or []:
             if r.get("target_entity") not in ids:
                 errors.append(f"entity {eid}: relationship to '{r.get('target_entity')}', which is not an entity id")
             if not _one_of(r.get("cardinality"), cardinalities):
                 errors.append(f"entity {eid}: cardinality '{r.get('cardinality')}' is not one of {', '.join(cardinalities)}")
+    lists = data.get("lists") or {}
+    if not isinstance(lists, dict):
+        return errors + ["lists: must be a mapping of list names"]
+    for name, lst in lists.items():
+        if not re.match(r"^[A-Z][A-Za-z0-9]*$", str(name)):
+            errors.append(f"lists.{name}: the name must be PascalCase")
+        values = (lst or {}).get("values")
+        if isinstance(values, list):
+            per_system = {"": values}
+        elif isinstance(values, dict):
+            per_system = values
+            for sid in values:
+                if not isinstance(sid, str) or not SYSTEM_ID.match(sid):
+                    errors.append(f"lists.{name}.values: '{sid}' is not a system id (UPPER_SNAKE_CASE)")
+        else:
+            errors.append(f"lists.{name}.values: missing (a list, or one list per system id)")
+            continue
+        for sid, vals in per_system.items():
+            where = f"lists.{name}.values" + (f".{sid}" if sid else "")
+            if not isinstance(vals, list) or not all(isinstance(v, str) for v in vals):
+                errors.append(f"{where}: must be a list of plain texts ([] = not known yet)")
+            elif len(set(vals)) != len(vals):
+                errors.append(f"{where}: a value appears twice")
     return errors
 
 

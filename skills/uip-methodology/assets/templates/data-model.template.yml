@@ -1,4 +1,4 @@
-version: "0.1"
+version: "0.2"
 
 # The domain data model of a process: its entities, their fields and how they relate.
 # This is the shape of `domain_model.schema.entities` in references/rpa-methodology.yaml; the schema is the single
@@ -44,6 +44,10 @@ entities:
         item_type: string       # optional; the element entity of a list or object, e.g. Recipient
         csharp_type: string     # optional; overrides the C# type derived from `type`
         source_key: string      # optional; the key in the source: Excel column header, Salesforce column, email key
+        systems:                # required; where the field is in each system that holds it: system id -> plain text
+          SYSTEM_ID: string     #   e.g. { POINT: "Vertragsknoten, in Klammern nach dem Komma", COMMA: "Agreement.Role" };
+                                #   "" = not known yet; {} for a field only the robot computes or derives
+        list: string            # optional; the name of a list of allowed values in `lists` below
         derived: string         # optional; formula when the field is computed from others and never stored
         stage: string           # optional; pipeline stage that fills the field, when it differs from its entity's
         pii: boolean            # optional; true = personal data (log masking, retention). Left out = not assessed.
@@ -64,3 +68,10 @@ entities:
     dto_hint:                   # optional
       class_name: string
       namespace: string
+
+lists:                          # optional; allowed values that a field names in `list`
+  ListName:                     # PascalCase, unique in the file
+    description: Text           # required; what the list is for
+    values:                     # required; either one list for every system: [string] ...
+      SYSTEM_ID: [string]       #   ... or one list per system id; [] = not known yet
+    tags: [string]              # optional

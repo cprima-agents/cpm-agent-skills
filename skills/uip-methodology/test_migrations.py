@@ -163,6 +163,49 @@ rulesets:
 """
 
 
+DATA_MODEL_0_1 = """\
+version: "0.1"
+# a comment that stays
+entities:
+  - id: CASE_ROW
+    name: CaseRow
+    source: { application: MEINSERVICE, input_type: api }
+    fields:
+      - { name: Id, type: string, required: true, source_key: "Salesforce: Id", pii: false }
+      - { name: HasId, type: boolean, required: true, derived: "Id is not empty" }
+  - id: RESULT
+    name: Result
+    source: { application: automation, input_type: digital }
+    fields:
+      - name: State
+        type: string
+        required: false
+        source_key: "computed"
+"""
+
+
+def test_data_model_0_1_gets_systems_on_every_field():
+    kind, data, notes = migrations.migrate("data-model", load(DATA_MODEL_0_1))
+    assert kind == "data-model" and data["version"] == "0.2" and len(notes) == 1
+    first, derived = data["entities"][0]["fields"]
+    assert first["systems"] == {"MEINSERVICE": "Salesforce: Id"}
+    assert list(first).index("systems") == list(first).index("source_key") + 1  # next to the key it comes from
+    assert derived["systems"] == {}
+    assert data["entities"][1]["fields"][0]["systems"] == {}  # `automation` is not a system id: a person names it
+    assert "lists" not in data
+
+
+def test_the_text_of_a_data_model_0_1_is_rewritten_and_a_second_run_changes_nothing():
+    kind, new_text, notes = migrations.migrate_text("data-model", DATA_MODEL_0_1)
+    assert kind == "data-model" and len(notes) == 1 and 'version: "0.2"' in new_text
+    assert 'source_key: "Salesforce: Id", systems: { MEINSERVICE: "Salesforce: Id" }, pii: false }' in new_text
+    assert 'derived: "Id is not empty", systems: {} }' in new_text
+    assert "      - name: State\n        systems: {}\n" in new_text
+    assert "# a comment that stays" in new_text
+    again_kind, again_text, again_notes = migrations.migrate_text(kind, new_text)
+    assert again_notes == [] and again_text == new_text
+
+
 def test_rules_0_2_become_a_decision_table():
     kind, data, notes = migrations.migrate("rules", load(RULES_0_2))
     assert kind == "rules" and data["version"] == "0.3" and len(notes) == 1

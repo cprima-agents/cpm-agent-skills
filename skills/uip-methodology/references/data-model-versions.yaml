@@ -43,10 +43,15 @@ kinds:
         note: first version
 
   data-model:
-    current: "0.1"
+    current: "0.2"
     history:
       - version: "0.1"
         note: first version
+      - version: "0.2"
+        note: >
+          every field states where it is in each system that holds it (`systems`, required: system id -> text;
+          {} for a field the robot computes). New, and optional: `lists` of allowed values (one list, or one list
+          per system) and `list` of a field, which names one of them.
 
   manifest:
     current: "0.1"

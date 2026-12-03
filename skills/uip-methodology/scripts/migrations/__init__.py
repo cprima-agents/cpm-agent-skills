@@ -17,7 +17,7 @@ from typing import Any
 
 from ruamel.yaml import YAML
 
-from . import decisions_0_1_to_rules_0_2, process_0_1_to_0_2, rules_0_2_to_0_3
+from . import data_model_0_1_to_0_2, decisions_0_1_to_rules_0_2, process_0_1_to_0_2, rules_0_2_to_0_3
 
 VERSIONS_FILE = Path(__file__).resolve().parent.parent.parent / "references" / "data-model-versions.yaml"
 
@@ -25,6 +25,7 @@ STEPS: dict[tuple[str, str], ModuleType] = {
     ("decisions", "0.1"): decisions_0_1_to_rules_0_2,
     ("process", "0.1"): process_0_1_to_0_2,
     ("rules", "0.2"): rules_0_2_to_0_3,
+    ("data-model", "0.1"): data_model_0_1_to_0_2,
 }
 
 
