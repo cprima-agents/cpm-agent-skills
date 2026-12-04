@@ -460,7 +460,7 @@ def _rulesets(
     A rule set is a thing of its own, not a part of a step. A step points at it with `ruleset: <id>`: a task applies
     the rules, a gateway branches on their result. The entry holds the question, those steps, the data the rule set
     reads (fields of the data model), how its rules match, what happens when none matches, and its rules. A rule says
-    when it applies, what follows, and whether the business has decided it. A rule without a measure is open.
+    when it applies, what follows, and whether the business has decided it. A rule without a step is open.
     """
     conclusions = (rules_file or {}).get("conclusions") or {}
     steps = process.get("steps") or []
@@ -681,7 +681,7 @@ def _summary(
 
     Nothing new is asked of the yaml files: the purpose is the short description, the trigger is the as-is start
     event, the volume is the daily volume, the systems are the systems of systems.yaml (the platform left out), and
-    the results are the measures of rules.yaml and the end states of process.yaml. Content that chapters 1 to 4
+    the results are the steps of rules.yaml and the end states of process.yaml. Content that chapters 1 to 4
     also hold is repeated here on purpose: a reader gets the process in one page before the detail.
     """
     start = next(

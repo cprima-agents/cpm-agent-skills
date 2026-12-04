@@ -2722,7 +2722,7 @@ table_headings:  # the two column headings of a table of facts, per region; ever
   - { de: Merkmal, en: Attribute }
   - { de: Angabe, en: Value }
   volume:
-  - { de: Kennzahl, en: Measure }
+  - { de: Kennzahl, en: Metric }
   - { de: Wert, en: Value }
   executive_summary:
   - { de: Thema, en: Topic }
@@ -2863,13 +2863,13 @@ enums:
   - id: decide
     label: Decide
     purpose:
-      de: "Aus den Daten die Maßnahmen bestimmen. Es wird in keinem System etwas verändert."
-      en: "Choose the measures from the data. Nothing is changed in any system."
+      de: "Aus den Daten die Schritte bestimmen. Es wird in keinem System etwas verändert."
+      en: "Choose the steps from the data. Nothing is changed in any system."
   - id: execute
     label: Execute
     purpose:
-      de: "Die entschiedenen Maßnahmen in den Zielsystemen durchführen und festhalten, was getan wurde."
-      en: "Carry out the decided measures in the target systems and record what was done."
+      de: "Die entschiedenen Schritte in den Zielsystemen durchführen und festhalten, was getan wurde."
+      en: "Carry out the decided steps in the target systems and record what was done."
   - id: complete
     label: Complete
     purpose:
